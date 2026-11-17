@@ -189,6 +189,69 @@ class DBBaseTest extends TestCase
         $this->assertNull($db->executeStatementPublic('select * from broken'));
     }
 
+    public function testExecuteStatementLogsPdoErrorAtErrorLevelWithSqlMessage(): void
+    {
+        $message = "SQLSTATE[HY000]: General error: 1364 Field 'siteid' doesn't have a default value";
+        $pdo = $this->createMock(PDO::class);
+        $pdo->method('prepare')->willThrowException(new PDOException($message));
+        $logger = new RecordingLogger();
+        $db = new TestableDB($pdo, $logger);
+
+        $this->assertNull($db->executeStatementPublic('insert into t (x) values (1)'));
+
+        $errors = $logger->recordsAtLevel(LevelError);
+        $this->assertCount(1, $errors, 'the DB error must be logged exactly once at error level');
+        $this->assertStringContainsString("Field 'siteid' doesn't have a default value", (string)$errors[0]['msg']);
+    }
+
+    public function testAmbiguousIdTargetedUpdateLogsAtErrorLevel(): void
+    {
+        $logger = new RecordingLogger();
+        $db = new TestableDB($this->mockPdo([
+            [['id' => 'dup'], ['id' => 'dup']],
+        ]), $logger);
+        $db->setUpdateByIdName(true);
+
+        $db->updateOneDBRecordPublic(
+            ['id', 'name'],
+            ['id' => 'dup', 'name' => 'x'],
+            'test_table',
+            'tt',
+            'id'
+        );
+
+        $errors = $logger->recordsAtLevel(LevelError);
+        $this->assertCount(1, $errors);
+        $this->assertStringContainsString('refusing an ambiguous update', (string)$errors[0]['msg']);
+    }
+
+    public function testLogToleratesMessagePassedInLevelPosition(): void
+    {
+        $logger = new RecordingLogger();
+        $db = new TestableDB(null, $logger);
+        $message = "SQLSTATE[HY000]: General error: 1364 Field 'siteid' doesn't have a default value";
+
+        $db->log($message, 'error');
+
+        $records = $logger->records;
+        $this->assertCount(1, $records);
+        $this->assertSame(LevelError, $records[0]['level']);
+        $this->assertStringContainsString($message, (string)$records[0]['msg']);
+    }
+
+    public function testLogKeepsValidLevelNamesAsLevels(): void
+    {
+        $logger = new RecordingLogger();
+        $db = new TestableDB(null, $logger);
+
+        $db->log('error', 'boom');
+
+        $records = $logger->records;
+        $this->assertCount(1, $records);
+        $this->assertSame('error', $records[0]['level']);
+        $this->assertSame('boom', $records[0]['msg']);
+    }
+
     public function testExecuteStatementThrowsWhenThrowOnErrorEnabled(): void
     {
         $pdo = $this->createMock(PDO::class);
@@ -516,5 +579,29 @@ class TestableDB extends DBBase
     public function setUpdateByIdName(bool $enabled): void
     {
         $this->updateByIdName = $enabled;
+    }
+
+    public function updateOneDBRecordPublic($potential, $params, $table, $prefix = '', $idName = 'id', $criteria = '')
+    {
+        return $this->updateOneDBRecord($potential, $params, $table, $prefix, $idName, $criteria);
+    }
+}
+
+/**
+ * Captures the (level, message, context) triples handed to a Monolog-style logger.
+ */
+class RecordingLogger
+{
+    /** @var array<int, array{level: mixed, msg: mixed, context: array}> */
+    public array $records = [];
+
+    public function log($level, $msg, array $context = []): void
+    {
+        $this->records[] = ['level' => $level, 'msg' => $msg, 'context' => $context];
+    }
+
+    public function recordsAtLevel($level): array
+    {
+        return array_values(array_filter($this->records, fn(array $r) => $r['level'] === $level));
     }
 }

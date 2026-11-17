@@ -363,8 +363,22 @@ abstract class DBBase {
         }
     }
     
-	public function log($level, $msg, $title='') {
-        $this->debuglog( $msg, $title, $level );
+	public function log($level, $msg='', $title='') {
+		// Historical callers sometimes pass (message, title) where this signature
+		// expects (level, message, title). A first argument that is not a valid
+		// level is a message and must never be dropped, so log it as an error and
+		// keep the caller's text.
+		if (is_string($level) && !is_numeric($level) && !self::isLevelName($level)) {
+			[$level, $msg, $title] = [LevelError, $level, $msg];
+		}
+		$this->debuglog( $msg, $title, $level );
+	}
+
+	private static function isLevelName($level) {
+		return in_array(strtolower(trim($level)), [
+			'debug', 'info', 'notice', 'warning',
+			'error', 'critical', 'alert', 'emergency',
+		], true);
 	}
 
 	protected function ensureConn() {
@@ -399,7 +413,7 @@ abstract class DBBase {
 			if ($this->throwOnError) {
 				throw $e;
 			}
-			$this->log($e->getMessage(), 'error');
+			$this->debuglog($e->getMessage(), 'sql error', LevelError);
 			return null;
 		}
 	}
@@ -514,8 +528,8 @@ abstract class DBBase {
 			return null; // caller creates it instead
 		}
 		if (count($probe) > 1) {
-			$this->log("updateExistingRowById: {$table}.{$idName} '{$id}' matches " .
-					   count($probe) . " rows; refusing an ambiguous update", 'error');
+			$this->debuglog("updateExistingRowById: {$table}.{$idName} '{$id}' matches " .
+					   count($probe) . " rows; refusing an ambiguous update", 'update', LevelError);
 			return [];
 		}
 
@@ -523,8 +537,8 @@ abstract class DBBase {
 		$set = $answers;
 		unset($set[$idName]);
 		if (empty($set)) {
-			$this->log("updateExistingRowById: no updatable fields supplied for " .
-					   "{$table}.{$idName} '{$id}'", 'error');
+			$this->debuglog("updateExistingRowById: no updatable fields supplied for " .
+					   "{$table}.{$idName} '{$id}'", 'update', LevelError);
 			return [];
 		}
 
