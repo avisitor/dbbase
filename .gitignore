@@ -3,3 +3,4 @@ vendor
 .phpunit.result.cache
 *~
 tests/reports/
+tests/.env.test

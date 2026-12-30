@@ -96,21 +96,31 @@ TS=$(date +"%Y%m%d-%H%M%S")
 JSON_REPORT="tests/reports/test-report-$TS.json"
 RAW="tests/reports/raw-$TS"
 
+# --- Optional local DB credentials for live-connection tests (gitignored) ---
+if [ -f "$PROJECT_DIR/tests/.env.test" ]; then
+  set -a; . "$PROJECT_DIR/tests/.env.test"; set +a
+fi
+
 # --- Run suite ---
 if [ "$FRAMEWORK" = "phpunit" ]; then
   if [ "$VERBOSE" = "1" ]; then
-    php -d output_buffering=4096 "$PHPUNIT_BIN" --configuration "$PHPUNIT_CFG" --log-junit "$RAW.xml" --testdox 2>&1 | tee tests/reports/console-$TS.log
+    php -d output_buffering=4096 "$PHPUNIT_BIN" --configuration "$PHPUNIT_CFG" --log-junit "$RAW.xml" --log-events-text "$RAW.events.txt" --testdox 2>&1 | tee tests/reports/console-$TS.log
     RC=${PIPESTATUS[0]}
   else
-    php -d output_buffering=4096 "$PHPUNIT_BIN" --configuration "$PHPUNIT_CFG" --log-junit "$RAW.xml" > tests/reports/console-$TS.log 2>&1
+    php -d output_buffering=4096 "$PHPUNIT_BIN" --configuration "$PHPUNIT_CFG" --log-junit "$RAW.xml" --log-events-text "$RAW.events.txt" > tests/reports/console-$TS.log 2>&1
     RC=$?
   fi
 
   # Convert JUnit XML -> canonical JSON report
-  python3 - "$RAW.xml" "$JSON_REPORT" <<'PY'
-import sys, json, xml.etree.ElementTree as ET
+  python3 - "$RAW.xml" "$JSON_REPORT" "$RAW.events.txt" <<'PY'
+import sys, json, re, os, xml.etree.ElementTree as ET
 from datetime import datetime
 xmlp, jsonp = sys.argv[1], sys.argv[2]
+# JUnit XML drops markTestSkipped() reasons; the events log keeps them.
+events = open(sys.argv[3]).read() if len(sys.argv) > 3 and os.path.exists(sys.argv[3]) else ''
+def skip_reason(cls, name):
+    m = re.search(r'Test Skipped \(' + re.escape(f'{cls}::{name}') + r'\)\n(.+)', events)
+    return m.group(1).strip() if m else None
 tree = ET.parse(xmlp); root = tree.getroot()
 suites = root.findall('testsuite') if root.tag == 'testsuites' else [root]
 def walk(s):
@@ -134,7 +144,7 @@ for s in suites:
             ci['status'] = 'error'; ci['error_message'] = er.get('message', '')
         elif sk is not None:
             ci['status'] = 'skipped'
-            msg = sk.get('message', '') or (sk.text or '').strip() or 'Skipped'
+            msg = sk.get('message', '') or (sk.text or '').strip() or skip_reason(ci['class'], ci['name']) or 'Skipped'
             ci['skip_message'] = msg
             skipped_tests.append({'name': ci['name'], 'class': ci['class'], 'suite': sname, 'skip_message': msg})
         cases.append(ci)
