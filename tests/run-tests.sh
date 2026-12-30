@@ -247,7 +247,7 @@ echo "📄 JSON report: $JSON_REPORT"
 # --- Diagnose (optional) ---
 if [ "$DIAGNOSE" = "1" ]; then
   if command -v jq >/dev/null 2>&1 && jq -e '(.failures//0)>0 or (.errors//0)>0 or (.skipped//0)>0' "$JSON_REPORT" >/dev/null; then
-    DIAGNOSE_SH="$(cd "$SCRIPT_DIR" && while [ "$PWD" != "/" ]; do [ -f "diagnose.sh" ] && { echo "$PWD/diagnose.sh"; break; }; cd ..; done)"
+    DIAGNOSE_SH="$(cd "$SCRIPT_DIR" && while [ "$PWD" != "/" ]; do [ -f "$PWD/tests/diagnose.sh" ] && { echo "$PWD/tests/diagnose.sh"; break; }; cd ..; done)"
     if [ -n "$DIAGNOSE_SH" ] && [ -f "$DIAGNOSE_SH" ]; then
       bash "$DIAGNOSE_SH" "$JSON_REPORT"
     else
